@@ -60,7 +60,8 @@ module.exports = function sessionsRouter({ db, auth }) {
     ...auth.member,
     validate(sessionActionParams, 'params'),
     asyncHandler(async (req, res) => {
-      res.json(await transitionSession(db, req.params.id, req.params.action, req.user.id));
+      const { session, alreadyProcessed } = await transitionSession(db, req.params.id, req.params.action, req.user.id);
+      res.json({ ...session, alreadyProcessed });
     })
   );
 

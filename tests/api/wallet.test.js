@@ -3,11 +3,22 @@ const { db, api, as, clearFirestore, seedSkills, registerUser, futureIso } = req
 beforeEach(async () => {
   await clearFirestore();
   await seedSkills();
-  await registerUser('ana', { displayName: 'Ana', offeredSkills: [{ skillId: 'guitarra', level: 'advanced' }] });
-  await registerUser('beto', { displayName: 'Beto' });
+  await registerUser('ana', { displayName: 'Ana', offeredSkills: [{ skillId: 'guitarra', level: 'advanced' }] }); // docente
+  await registerUser('beto', { displayName: 'Beto' }); // alumno
 });
 
-describe('Billetera y libro de movimientos (prototipo R2)', () => {
+// Crea una sesión de 60 min ya aceptada (lista para confirmar).
+async function acceptedSession(durationMinutes = 60) {
+  const s = (await api().post('/api/sessions').set(as('beto')).send({
+    teacherId: 'ana', skillId: 'guitarra', startAt: futureIso(24), durationMinutes,
+  })).body;
+  await api().post(`/api/sessions/${s.id}/accept`).set(as('ana'));
+  return s;
+}
+const balance = async (uid) => (await db.collection('wallets').doc(uid).get()).data().balanceMinutes;
+const confirm = (id, uid = 'beto') => api().post(`/api/sessions/${id}/confirm`).set(as(uid));
+
+describe('Billetera', () => {
   test('al registrarse recibe 120 min de bienvenida, una sola vez', async () => {
     const first = await api().get('/api/wallet').set(as('ana'));
     const again = await api().get('/api/wallet').set(as('ana'));
@@ -17,36 +28,75 @@ describe('Billetera y libro de movimientos (prototipo R2)', () => {
     expect(ledger.body).toHaveLength(1);
     expect(ledger.body[0]).toMatchObject({ type: 'bonus', amountMinutes: 120 });
   });
+});
 
-  test('PRUEBA FINAL: el docente enseña 60 min y se acredita una hora y se ve en el historial', async () => {
-    const s = (await api().post('/api/sessions').set(as('beto')).send({
-      teacherId: 'ana', skillId: 'guitarra', startAt: futureIso(24), durationMinutes: 60,
-    })).body;
-    await api().post(`/api/sessions/${s.id}/accept`).set(as('ana'));
+describe('Transferencia transaccional al confirmar', () => {
+  test('PRUEBA FINAL: se acredita una hora UNA sola vez y se observa en el historial', async () => {
+    const s = await acceptedSession(60);
 
-    // El docente NO puede confirmar su propia sesión (se acreditaría horas a sí mismo).
-    expect((await api().post(`/api/sessions/${s.id}/confirm`).set(as('ana'))).status).toBe(403);
+    // El docente NO puede confirmar su propia sesión.
+    expect((await confirm(s.id, 'ana')).status).toBe(403);
 
-    const done = await api().post(`/api/sessions/${s.id}/confirm`).set(as('beto'));
+    const done = await confirm(s.id);
     expect(done.status).toBe(200);
-    expect(done.body.status).toBe('completed');
+    expect(done.body).toMatchObject({ status: 'completed', alreadyProcessed: false });
 
-    const wallet = await api().get('/api/wallet').set(as('ana'));
-    expect(wallet.body.balanceMinutes).toBe(180); // 120 de bienvenida + 60 ganados
+    expect(await balance('ana')).toBe(180); // 120 + 60
+    expect(await balance('beto')).toBe(60); // 120 - 60 (partida doble: los créditos se mueven, no se crean)
 
-    const ledger = await api().get('/api/wallet/transactions').set(as('ana'));
-    expect(ledger.body.map((t) => t.type)).toEqual(['credit', 'bonus']); // más reciente primero
-    expect(ledger.body[0]).toMatchObject({ amountMinutes: 60, balanceAfter: 180, sessionId: s.id, counterpartyId: 'beto' });
+    const teacherLedger = (await api().get('/api/wallet/transactions').set(as('ana'))).body;
+    expect(teacherLedger.map((t) => t.type)).toEqual(['credit', 'bonus']);
+    expect(teacherLedger[0]).toMatchObject({ amountMinutes: 60, balanceAfter: 180, sessionId: s.id, counterpartyId: 'beto' });
+
+    const learnerLedger = (await api().get('/api/wallet/transactions').set(as('beto'))).body;
+    expect(learnerLedger[0]).toMatchObject({ type: 'debit', amountMinutes: 60, balanceAfter: 60, counterpartyId: 'ana' });
   });
 
-  test('una confirmación repetida no vuelve a acreditar', async () => {
-    const s = (await api().post('/api/sessions').set(as('beto')).send({
+  test('un reintento de la confirmación es idempotente: 200 y sin mover créditos', async () => {
+    const s = await acceptedSession(60);
+    await confirm(s.id);
+    const retry = await confirm(s.id);
+    expect(retry.status).toBe(200);
+    expect(retry.body.alreadyProcessed).toBe(true);
+    expect(await balance('ana')).toBe(180);
+    expect(await balance('beto')).toBe(60);
+    const entries = await db.collection('creditTransactions').where('sessionId', '==', s.id).get();
+    expect(entries.size).toBe(2); // un débito y un crédito, nunca más
+  });
+
+  test('5 confirmaciones simultáneas producen exactamente UNA transferencia', async () => {
+    const s = await acceptedSession(60);
+    const results = await Promise.all(Array.from({ length: 5 }, () => confirm(s.id)));
+
+    expect(results.map((r) => r.status)).toEqual([200, 200, 200, 200, 200]);
+    expect(results.filter((r) => r.body.alreadyProcessed === false)).toHaveLength(1);
+    expect(await balance('ana')).toBe(180);
+    expect(await balance('beto')).toBe(60);
+    const entries = await db.collection('creditTransactions').where('sessionId', '==', s.id).get();
+    expect(entries.size).toBe(2);
+  });
+
+  test('saldo insuficiente: 409, la sesión sigue aceptada y no se mueve nada', async () => {
+    const s = await acceptedSession(60);
+    await db.collection('wallets').doc('beto').update({ balanceMinutes: 30 }); // el alumno gastó su saldo
+    const res = await confirm(s.id);
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('INSUFFICIENT_CREDITS');
+
+    expect((await db.collection('sessions').doc(s.id).get()).data().status).toBe('accepted');
+    expect(await balance('ana')).toBe(120);
+    expect(await balance('beto')).toBe(30);
+    const entries = await db.collection('creditTransactions').where('sessionId', '==', s.id).get();
+    expect(entries.size).toBe(0);
+  });
+
+  test('no se puede proponer una sesión si el saldo no alcanza', async () => {
+    await api().get('/api/wallet').set(as('beto'));
+    await db.collection('wallets').doc('beto').update({ balanceMinutes: 30 });
+    const res = await api().post('/api/sessions').set(as('beto')).send({
       teacherId: 'ana', skillId: 'guitarra', startAt: futureIso(24), durationMinutes: 60,
-    })).body;
-    await api().post(`/api/sessions/${s.id}/accept`).set(as('ana'));
-    await api().post(`/api/sessions/${s.id}/confirm`).set(as('beto'));
-    const retry = await api().post(`/api/sessions/${s.id}/confirm`).set(as('beto'));
-    expect(retry.status).toBe(409);
-    expect((await db.collection('wallets').doc('ana').get()).data().balanceMinutes).toBe(180);
+    });
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('INSUFFICIENT_CREDITS');
   });
 });

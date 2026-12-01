@@ -70,6 +70,11 @@ const adminUserPatchSchema = z
   .object({ role: z.enum(['member', 'admin']).optional(), disabled: z.boolean().optional() })
   .refine((o) => Object.keys(o).length > 0, { message: 'Envía role y/o disabled' });
 
+const reviewCreateSchema = z.object({
+  rating: z.number().int().min(1, 'Mínimo 1').max(5, 'Máximo 5'),
+  comment: z.string().trim().max(300).default(''),
+});
+
 const matchesQuerySchema = z.object({ skillId });
 
 const transactionsQuerySchema = z.object({
@@ -103,6 +108,7 @@ module.exports = {
   skillUpdateSchema,
   adminUserPatchSchema,
   matchesQuerySchema,
+  reviewCreateSchema,
   transactionsQuerySchema,
   userSearchSchema,
 };
