@@ -3,7 +3,7 @@ const { HttpError } = require('../utils/errors');
 const { docToJson } = require('../utils/serialize');
 const { authorizeTransition } = require('./sessionStateMachine');
 const { assertSkillsExist } = require('./skillsService');
-const { ensureWallet, creditTeacherWrites } = require('./walletService');
+const { ensureWallet, transferWrites } = require('./walletService');
 
 // Alta de una propuesta de sesión (la hace el alumno; queda "pending").
 async function createSession(db, learner, input) {
@@ -25,6 +25,13 @@ async function createSession(db, learner, input) {
     throw new HttpError(400, 'TEACHER_DOES_NOT_OFFER_SKILL', 'El docente no ofrece esa habilidad');
   }
   const skills = await assertSkillsExist(db, [skillId]);
+
+  // Verificación temprana de saldo (la definitiva ocurre al confirmar, dentro de la transacción).
+  await ensureWallet(db, learner.id);
+  const wallet = (await db.collection('wallets').doc(learner.id).get()).data();
+  if (wallet.balanceMinutes < durationMinutes) {
+    throw new HttpError(409, 'INSUFFICIENT_CREDITS', `Necesitas ${durationMinutes} min de saldo y tienes ${wallet.balanceMinutes} min`);
+  }
 
   if (requestId) {
     const reqSnap = await db.collection('learningRequests').doc(requestId).get();
@@ -61,18 +68,30 @@ async function createSession(db, learner, input) {
 
 // Ejecuta accept | reject | cancel | confirm dentro de UNA transacción de Firestore:
 // el estado se lee, se valida y se modifica de forma atómica (sin condiciones de carrera).
+// "confirm" es IDEMPOTENTE: repetirlo devuelve la sesión con alreadyProcessed = true y no mueve créditos.
 async function transitionSession(db, sessionId, action, uid) {
   const sessionRef = db.collection('sessions').doc(sessionId);
   const pre = await sessionRef.get();
   if (!pre.exists) throw new HttpError(404, 'NOT_FOUND', 'Sesión no encontrada');
 
-  // La billetera debe existir antes de entrar a la transacción.
-  if (action === 'confirm') await ensureWallet(db, pre.data().teacherId);
+  // Las billeteras deben existir antes de entrar a la transacción.
+  if (action === 'confirm') {
+    await ensureWallet(db, pre.data().teacherId);
+    await ensureWallet(db, pre.data().learnerId);
+  }
 
+  let alreadyProcessed = false;
   await db.runTransaction(async (tx) => {
+    alreadyProcessed = false; // la función puede reintentarse: reinicia el estado en cada intento
     // ---------- 1) LECTURAS (Firestore exige leer todo antes de escribir) ----------
     const snap = await tx.get(sessionRef);
     const session = snap.data();
+
+    // Reintento de una confirmación ya procesada: respuesta idempotente, sin tocar nada.
+    if (action === 'confirm' && session.status === 'completed' && session.learnerId === uid) {
+      alreadyProcessed = true;
+      return;
+    }
     const transition = authorizeTransition(session, action, uid);
 
     const requestRef = session.requestId ? db.collection('learningRequests').doc(session.requestId) : null;
@@ -98,8 +117,10 @@ async function transitionSession(db, sessionId, action, uid) {
       }
     }
 
+    let learnerWallet = null;
     let teacherWallet = null;
     if (action === 'confirm') {
+      learnerWallet = (await tx.get(db.collection('wallets').doc(session.learnerId))).data();
       teacherWallet = (await tx.get(db.collection('wallets').doc(session.teacherId))).data();
     }
 
@@ -120,11 +141,11 @@ async function transitionSession(db, sessionId, action, uid) {
     }
 
     if (action === 'confirm') {
-      creditTeacherWrites(tx, db, { session, sessionId, teacherWallet });
+      transferWrites(tx, db, { session, sessionId, learnerWallet, teacherWallet });
     }
   });
 
-  return docToJson(await sessionRef.get());
+  return { session: docToJson(await sessionRef.get()), alreadyProcessed };
 }
 
 module.exports = { createSession, transitionSession };
