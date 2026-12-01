@@ -2,7 +2,7 @@ const express = require('express');
 const { HttpError, asyncHandler } = require('../utils/errors');
 const { docToJson, serialize } = require('../utils/serialize');
 const { validate } = require('../middleware/validate');
-const { profileSchema, userSearchSchema } = require('../services/schemas');
+const { profileSchema, userSearchSchema, idParams } = require('../services/schemas');
 const { assertSkillsExist } = require('../services/skillsService');
 const { toPublicProfile } = require('../services/publicProfile');
 const { ensureWallet } = require('../services/walletService');
@@ -92,6 +92,22 @@ module.exports = function usersRouter({ db, auth }) {
         .filter((u) => (offers && wants ? u.wantedSkills.includes(wants) : true))
         .map(toPublicProfile);
       res.json(users);
+    })
+  );
+
+  // Reseñas recibidas por un miembro (públicas).
+  router.get(
+    '/:id/reviews',
+    ...auth.member,
+    validate(idParams, 'params'),
+    asyncHandler(async (req, res) => {
+      const snap = await db
+        .collection('reviews')
+        .where('revieweeId', '==', req.params.id)
+        .orderBy('createdAt', 'desc')
+        .limit(50)
+        .get();
+      res.json(snap.docs.map(docToJson));
     })
   );
 
