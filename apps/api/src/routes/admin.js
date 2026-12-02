@@ -34,6 +34,30 @@ module.exports = function adminRouter({ db, auth }) {
     })
   );
 
+  // Auditoría: el saldo de cada billetera debe ser igual a la suma de sus movimientos.
+  // (Recorre las colecciones completas: válido para un MVP; en producción se haría por lotes.)
+  router.get(
+    '/audit',
+    asyncHandler(async (_req, res) => {
+      const [wallets, txs] = await Promise.all([db.collection('wallets').get(), db.collection('creditTransactions').get()]);
+      const sums = new Map();
+      for (const d of txs.docs) {
+        const t = d.data();
+        sums.set(t.userId, (sums.get(t.userId) || 0) + (t.type === 'debit' ? -t.amountMinutes : t.amountMinutes));
+      }
+      const mismatches = wallets.docs
+        .map((w) => ({ userId: w.id, balanceMinutes: w.data().balanceMinutes, ledgerMinutes: sums.get(w.id) || 0 }))
+        .filter((w) => w.balanceMinutes !== w.ledgerMinutes);
+      res.json({
+        ok: mismatches.length === 0,
+        walletsChecked: wallets.size,
+        transactionsChecked: txs.size,
+        totalMinutesInCirculation: wallets.docs.reduce((n, w) => n + w.data().balanceMinutes, 0),
+        mismatches,
+      });
+    })
+  );
+
   router.get(
     '/users',
     asyncHandler(async (_req, res) => {
