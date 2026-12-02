@@ -1,4 +1,4 @@
-const { db, api, as, clearFirestore, seedSkills, registerUser, futureIso } = require('./helpers');
+const { db, api, as, clearFirestore, seedSkills, registerUser, makeAdmin, futureIso } = require('./helpers');
 
 beforeEach(async () => {
   await clearFirestore();
@@ -98,5 +98,32 @@ describe('Transferencia transaccional al confirmar', () => {
     });
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe('INSUFFICIENT_CREDITS');
+  });
+}); 
+
+describe('Auditoría del libro de movimientos', () => {
+  beforeEach(async () => {
+    await registerUser('root', { displayName: 'Admin' });
+    await makeAdmin('root');
+  });
+
+  test('tras varias operaciones cada saldo coincide con la suma de sus movimientos', async () => {
+    await confirm((await acceptedSession(60)).id);
+    const res = await api().get('/api/admin/audit').set(as('root'));
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ ok: true, walletsChecked: 3, mismatches: [] });
+    expect(res.body.totalMinutesInCirculation).toBe(360); // 3 usuarios × 120: ninguna hora se crea ni se pierde
+  });
+
+  test('detecta un saldo manipulado fuera del libro', async () => {
+    await api().get('/api/wallet').set(as('ana'));
+    await db.collection('wallets').doc('ana').update({ balanceMinutes: 999 });
+    const res = await api().get('/api/admin/audit').set(as('root'));
+    expect(res.body.ok).toBe(false);
+    expect(res.body.mismatches[0]).toMatchObject({ userId: 'ana', balanceMinutes: 999, ledgerMinutes: 120 });
+  });
+
+  test('un miembro no puede consultar la auditoría', async () => {
+    expect((await api().get('/api/admin/audit').set(as('ana'))).status).toBe(403);
   });
 });
