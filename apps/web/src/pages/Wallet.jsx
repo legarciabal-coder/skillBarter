@@ -19,7 +19,7 @@ export default function Wallet() {
   return (
     <section>
       <ErrorBox error={error} />
-      <div className="card">
+      <div className="card balance-card">
         <p className="muted">Saldo disponible</p>
         <p className="big" data-testid="balance">{wallet ? fmtMinutes(wallet.balanceMinutes) : '…'}</p>
       </div>
@@ -31,7 +31,7 @@ export default function Wallet() {
             {txs.map((t) => (
               <tr key={t.id}>
                 <td>{fmtDate(t.createdAt)}</td>
-                <td>{TYPE[t.type]}</td>
+                <td><span className={`tx-type ${t.type}`}>{TYPE[t.type]}</span></td>
                 <td>{t.description}</td>
                 <td className={t.type === 'debit' ? 'neg' : 'pos'}>
                   {t.type === 'debit' ? '−' : '+'}{fmtMinutes(t.amountMinutes)}

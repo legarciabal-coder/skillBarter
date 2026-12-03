@@ -89,7 +89,7 @@ export default function Requests() {
             {editing?.id === r.id ? (
               <>
                 <textarea rows={3} value={editing.description} onChange={(e) => setEditing({ ...editing, description: e.target.value })} />
-                <div className="row">
+                <div className="row actions">
                   <button onClick={saveEdit}>Guardar</button>
                   <button className="secondary" onClick={() => setEditing(null)}>Cancelar</button>
                 </div>
@@ -99,7 +99,7 @@ export default function Requests() {
             )}
             <p className="muted">{r.requesterName} · {r.durationMinutes} min</p>
             {r.requesterId === user.uid && r.status === 'open' && !editing && (
-              <div className="row">
+              <div className="row actions">
                 <button className="secondary" onClick={() => setEditing({ id: r.id, description: r.description })}>Editar</button>
                 <button className="danger" onClick={() => remove(r.id)}>Eliminar</button>
               </div>
