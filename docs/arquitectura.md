@@ -48,3 +48,13 @@ flowchart LR
 │ └──────────────────────┘           │ └────────────────────────────────────────┘
 └────────────────────────────────────┘
 ```
+
+## Arquitectura de despliegue (producción)
+
+```mermaid
+flowchart LR
+  U["Persona usuaria"] --> W["Firebase Hosting<br/>frontend React"]
+  W -->|"HTTPS + ID token"| API["Render<br/>API Node.js"]
+  W -->|"Auth SDK"| AUTH[("Firebase Auth")]
+  API -->|"verifyIdToken"| AUTH
+  API -->|"Admin SDK"| FS[("Cloud Firestore")]
