@@ -7,6 +7,7 @@ import Requests from './pages/Requests';
 import Sessions from './pages/Sessions';
 import Wallet from './pages/Wallet';
 import Admin from './pages/Admin';
+import Recommendations from './pages/Recommendations';
 
 // Protege rutas: exige sesión y, además, perfil creado.
 function Private({ children }) {
@@ -26,6 +27,7 @@ export default function App() {
         {user && profile && (
           <nav>
             <NavLink to="/buscar">Buscar</NavLink>
+            <NavLink to="/para-ti">Para ti</NavLink>
             <NavLink to="/solicitudes">Solicitudes</NavLink>
             <NavLink to="/sesiones">Sesiones</NavLink>
             <NavLink to="/billetera">Billetera</NavLink>
@@ -44,6 +46,7 @@ export default function App() {
           <Route path="/login" element={user ? <Navigate to="/buscar" replace /> : <Login />} />
           <Route path="/perfil" element={<Private><Profile /></Private>} />
           <Route path="/buscar" element={<Private><Search /></Private>} />
+          <Route path="/para-ti" element={<Private><Recommendations /></Private>} />
           <Route path="/solicitudes" element={<Private><Requests /></Private>} />
           <Route path="/sesiones" element={<Private><Sessions /></Private>} />
           <Route path="/billetera" element={<Private><Wallet /></Private>} />
