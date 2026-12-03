@@ -79,7 +79,7 @@ export default function Sessions() {
               <p>{iTeach ? `Enseñas a ${s.learnerName}` : `Aprendes con ${s.teacherName}`}</p>
               <p className="muted">{fmtDate(s.startAt)} · {fmtMinutes(s.durationMinutes)}</p>
               {s.notes && <p className="muted">“{s.notes}”</p>}
-              <div className="row">
+              <div className="row actions">
                 {iTeach && s.status === 'pending' && (
                   <>
                     <button disabled={busy === s.id} onClick={() => act(s.id, 'accept')}>Aceptar</button>

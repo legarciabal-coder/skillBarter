@@ -23,7 +23,7 @@ export default function App() {
   return (
     <>
       <header className="topbar">
-        <span className="brand">⏳ SkillBarter</span>
+        <span className="brand"><span className="brand-mark" aria-hidden="true">⏳</span> SkillBarter</span>
         {user && profile && (
           <nav>
             <NavLink to="/buscar">Buscar</NavLink>
@@ -36,7 +36,7 @@ export default function App() {
           </nav>
         )}
         {user && (
-          <button className="link" onClick={logout}>
+          <button className="link logout" onClick={logout}>
             Salir ({profile?.displayName || user.email})
           </button>
         )}

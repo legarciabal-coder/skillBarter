@@ -64,7 +64,7 @@ export default function Admin() {
             {users.map((u) => (
               <tr key={u.id}>
                 <td>{u.displayName}</td><td>{u.email}</td><td>{u.role}</td>
-                <td>{u.disabled ? 'Deshabilitado' : 'Activo'}</td>
+                <td><span className={`badge ${u.disabled ? 'cancelled' : 'accepted'}`}>{u.disabled ? 'Deshabilitado' : 'Activo'}</span></td>
                 <td>
                   <button className="secondary" onClick={() => run(() => api(`/api/admin/users/${u.id}`, { method: 'PATCH', body: { disabled: !u.disabled } }))}>
                     {u.disabled ? 'Habilitar' : 'Deshabilitar'}
