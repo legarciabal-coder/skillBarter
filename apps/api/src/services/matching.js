@@ -1,7 +1,17 @@
-// Motor de compatibilidad (v1). Funciones PURAS: sin Firestore, deterministas y explicables.
-// Puntuación máxima = 100:  habilidad (50) + nivel (hasta 10) + disponibilidad en común (hasta 40).
+// Motor de compatibilidad (v2). Funciones PURAS: sin Firestore, deterministas y explicables.
+// Puntuación máxima = 100:
+//   habilidad ofrecida (40) + nivel (hasta 10) + disponibilidad en común (hasta 25)
+//   + reciprocidad (15) + reputación (hasta 10)
 
-const WEIGHTS = { skill: 50, levelMax: 10, availabilityMax: 40, pointsPerHour: 5 };
+const WEIGHTS = {
+  skill: 40,
+  levelMax: 10,
+  availabilityMax: 25,
+  pointsPerHour: 5, // 5 h/semana en común => máximo
+  reciprocity: 15,
+  reputationMax: 10,
+  neutralReputation: 5, // sin reseñas: ni premia ni castiga
+};
 const LEVEL_POINTS = { beginner: 0, intermediate: 5, advanced: 10 };
 const LEVEL_LABEL = { beginner: 'básico', intermediate: 'intermedio', advanced: 'avanzado' };
 
@@ -46,32 +56,53 @@ function overlapMinutes(a, b) {
   return total;
 }
 
+// names: { [skillId]: "Nombre legible" } solo para redactar las razones.
 // Devuelve null si la persona no ofrece la habilidad (no es candidata).
-function scoreCandidate(requester, candidate, skillId, skillName = skillId) {
+function scoreCandidate(requester, candidate, skillId, names = {}) {
+  const label = (id) => names[id] || id;
   const offer = (candidate.offeredSkills || []).find((o) => o.skillId === skillId);
   if (!offer) return null;
 
   const overlap = overlapMinutes(requester.availability, candidate.availability);
+
+  // Reciprocidad: el docente quiere aprender algo que el solicitante ofrece.
+  const myOffers = new Set((requester.offeredSkills || []).map((o) => o.skillId));
+  const mutual = (candidate.wantedSkills || []).filter((id) => myOffers.has(id));
+
+  const hasReviews = (candidate.ratingCount || 0) > 0;
+  const reputation = hasReviews
+    ? Math.round((candidate.ratingAvg / 5) * WEIGHTS.reputationMax)
+    : WEIGHTS.neutralReputation;
+
   const breakdown = {
     skill: WEIGHTS.skill,
     level: Math.min(WEIGHTS.levelMax, LEVEL_POINTS[offer.level] ?? 0),
     availability: Math.min(WEIGHTS.availabilityMax, Math.round((overlap / 60) * WEIGHTS.pointsPerHour)),
+    reciprocity: mutual.length ? WEIGHTS.reciprocity : 0,
+    reputation: reputation,
   };
-  const score = breakdown.skill + breakdown.level + breakdown.availability;
+  const score = Object.values(breakdown).reduce((a, b) => a + b, 0);
+
   const reasons = [
-    `Ofrece ${skillName} (nivel ${LEVEL_LABEL[offer.level]}): +${breakdown.skill + breakdown.level} pts`,
+    `Ofrece ${label(skillId)} (nivel ${LEVEL_LABEL[offer.level]}): +${breakdown.skill + breakdown.level} pts`,
     overlap > 0
       ? `Comparten ${(overlap / 60).toFixed(1)} h/semana de disponibilidad: +${breakdown.availability} pts`
       : 'Sin horarios en común registrados: +0 pts',
+    mutual.length
+      ? `Intercambio mutuo: quiere aprender ${mutual.map(label).join(', ')}, que tú ofreces: +${breakdown.reciprocity} pts`
+      : 'Sin intercambio mutuo: +0 pts',
+    hasReviews
+      ? `Valoración ${candidate.ratingAvg}/5 (${candidate.ratingCount} reseñas): +${breakdown.reputation} pts`
+      : `Aún sin reseñas (puntaje neutral): +${breakdown.reputation} pts`,
   ];
   return { score, breakdown, overlapMinutes: overlap, reasons };
 }
 
 // Ordena de mayor a menor puntaje; los empates se resuelven por nombre e id (resultado reproducible).
-function rankCandidates(requester, candidates, skillId, { skillName, limit = 10 } = {}) {
+function rankCandidates(requester, candidates, skillId, { names = {}, limit = 10 } = {}) {
   return candidates
     .filter((c) => c.id !== requester.id)
-    .map((candidate) => ({ candidate, result: scoreCandidate(requester, candidate, skillId, skillName) }))
+    .map((candidate) => ({ candidate, result: scoreCandidate(requester, candidate, skillId, names) }))
     .filter((x) => x.result)
     .sort(
       (a, b) =>

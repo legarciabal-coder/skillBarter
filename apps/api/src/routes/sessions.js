@@ -2,7 +2,8 @@ const express = require('express');
 const { HttpError, asyncHandler } = require('../utils/errors');
 const { docToJson } = require('../utils/serialize');
 const { validate } = require('../middleware/validate');
-const { sessionCreateSchema, sessionListSchema, sessionActionParams, idParams } = require('../services/schemas');
+const { sessionCreateSchema, sessionListSchema, sessionActionParams, reviewCreateSchema, idParams } = require('../services/schemas');
+const { createReview } = require('../services/reviewService');
 const { createSession, transitionSession } = require('../services/sessionService');
 
 module.exports = function sessionsRouter({ db, auth }) {
@@ -54,13 +55,26 @@ module.exports = function sessionsRouter({ db, auth }) {
     })
   );
 
+  // Valorar a la otra persona tras una sesión completada. IMPORTANTE: va antes de /:id/:action.
+  router.post(
+    '/:id/reviews',
+    ...auth.member,
+    validate(idParams, 'params'),
+    validate(reviewCreateSchema),
+    asyncHandler(async (req, res) => {
+      await createReview(db, req.user, req.params.id, req.body);
+      res.status(201).json({ ok: true });
+    })
+  );
+
   // POST /api/sessions/:id/accept | reject | cancel | confirm
   router.post(
     '/:id/:action',
     ...auth.member,
     validate(sessionActionParams, 'params'),
     asyncHandler(async (req, res) => {
-      res.json(await transitionSession(db, req.params.id, req.params.action, req.user.id));
+      const { session, alreadyProcessed } = await transitionSession(db, req.params.id, req.params.action, req.user.id);
+      res.json({ ...session, alreadyProcessed });
     })
   );
 
